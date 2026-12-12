@@ -1,0 +1,14 @@
+[Unit]
+Description=HostelFinder
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/hostelfinder
+EnvironmentFile=/opt/hostelfinder/.env
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+User=hostelfinder
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

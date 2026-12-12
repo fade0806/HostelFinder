@@ -1,0 +1,18 @@
+export const UNIVERSITIES = [
+  { id: "nust-h12", name: "NUST, H-12", city: "Islamabad", lat: 33.6426, lng: 72.9904 },
+  { id: "fast-isb", name: "FAST-NUCES, Islamabad", city: "Islamabad", lat: 33.6563, lng: 73.0161 },
+  { id: "comsats-isb", name: "COMSATS University, Islamabad", city: "Islamabad", lat: 33.6518, lng: 73.1566 },
+  { id: "qau", name: "Quaid-i-Azam University", city: "Islamabad", lat: 33.7472, lng: 73.1376 },
+  { id: "iiui-h10", name: "IIUI, H-10", city: "Islamabad", lat: 33.6569, lng: 73.0234 },
+  { id: "numl", name: "NUML, H-9", city: "Islamabad", lat: 33.6685, lng: 73.0415 },
+  { id: "air-uni", name: "Air University", city: "Islamabad", lat: 33.6628, lng: 73.0155 },
+  { id: "bahria-h11", name: "Bahria University, H-11", city: "Islamabad", lat: 33.6682, lng: 73.0528 },
+  { id: "pieas", name: "PIEAS, Nilore", city: "Islamabad", lat: 33.6555, lng: 73.2585 },
+  { id: "cust", name: "CUST, Kahuta Road", city: "Islamabad", lat: 33.5472, lng: 73.1836 },
+  { id: "riphah-i14", name: "Riphah International University, I-14", city: "Islamabad", lat: 33.6355, lng: 72.9688 },
+  { id: "szabist", name: "SZABIST, Islamabad", city: "Islamabad", lat: 33.6772, lng: 73.0518 },
+  { id: "mcs", name: "Military College of Signals, NUST", city: "Rawalpindi", lat: 33.5918, lng: 73.0475 },
+  { id: "aarid", name: "PMAS Arid Agriculture University", city: "Rawalpindi", lat: 33.6502, lng: 73.0825 },
+  { id: "fjwu", name: "Fatima Jinnah Women University", city: "Rawalpindi", lat: 33.5836, lng: 73.0684 },
+  { id: "foundation", name: "Foundation University", city: "Rawalpindi", lat: 33.5365, lng: 73.0945 },
+];
