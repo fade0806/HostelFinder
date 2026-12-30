@@ -111,9 +111,16 @@ function main(argv) {
     process.exit(2);
   }
   const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
-  // The dev server is long-running and is stopped by signalling this wrapper.
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  // Windows installs vite as node_modules\.bin\vite.cmd. spawn() without a
+  // shell looks for a file named exactly "vite" and fails with ENOENT.
+  const child = spawn(command, args, {
+    stdio: "inherit",
+    env,
+    shell: process.platform === "win32",
+  });
+  // SIGHUP does not exist on Windows; registering it throws and kills the server.
+  const signals = process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) {
     process.on(signal, () => child.kill(signal));
   }
   child.on("error", (err) => {
