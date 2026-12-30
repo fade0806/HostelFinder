@@ -83,6 +83,12 @@ const STATEMENTS = [
     note text,
     created_at timestamptz not null default now()
   )`,
+  `create table if not exists shortlist (
+    user_id text not null references users(id) on delete cascade,
+    listing_id text not null references listings(id) on delete cascade,
+    created_at timestamptz not null default now(),
+    primary key (user_id, listing_id)
+  )`,
 ];
 
 export async function openDatabase(options = {}) {
@@ -123,4 +129,21 @@ export async function migrate(db) {
   for (const statement of STATEMENTS) {
     await db.query(statement);
   }
+  await db.query(`delete from sessions where expires_at <= now()`);
+  if (db.kind === "postgres") {
+    await db.query(`create extension if not exists postgis`);
+    await db.query(`alter table listings add column if not exists location geography(Point, 4326)`);
+    await db.query(
+      `update listings set location = ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography where location is null`,
+    );
+    await db.query(`create index if not exists listings_location_gix on listings using gist (location)`);
+  }
+}
+
+export async function syncListingPoint(db, listingId) {
+  if (db.kind !== "postgres") return;
+  await db.query(
+    `update listings set location = ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography where id = $1`,
+    [listingId],
+  );
 }

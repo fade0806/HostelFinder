@@ -45,9 +45,28 @@ npm run dev
 
 Open http://localhost:5173
 
-## Owner accounts
+## Accounts
 
-Students do not need an account. Owners register from **Owner sign in**.
+Students and hostel owners are different accounts. Open **Sign in** and choose one. A student can search and save listings. A student cannot post a hostel. An owner uses **Owner** to create a listing, set the pin by clicking the map, upload photos, and submit a receipt reference.
+
+There is no public admin registration. Register an owner first, stop the server with Ctrl+C, then run:
+
+```bat
+node server/make-admin.js you@example.com
+npm start
+```
+
+Sign in again. **Admin** confirms a payment or turns a university on and off. A listing stays out of search until that confirmation. Sample campuses and sample hostels are demonstration data. Check the pins before you rely on them.
+
+## Database
+
+`npm start` uses the embedded database in `data/pglite`. For PostgreSQL with PostGIS, install Docker Desktop and run:
+
+```bat
+docker compose up -d
+```
+
+Then set `DATABASE_URL=postgres://hostelfinder:hostelfinder@localhost:5432/hostelfinder` before `npm start`. On that database, search uses PostGIS `ST_DWithin`. Without it, search uses the same straight-line formula inside the application database.
 
 A new listing stays hidden until payment is confirmed. The owner submits a receipt reference. That does not mark the listing as paid.
 
@@ -57,7 +76,7 @@ To make an administrator, the person must register first, then run:
 node server/make-admin.js owner@email.com
 ```
 
-That administrator confirms or rejects a payment from the API:
+That administrator can confirm a payment from the Admin screen. The old command still works, but it now also needs the CSRF cookie and header:
 
 ```bash
 curl -c cookies.txt -H 'Content-Type: application/json' \

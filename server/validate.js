@@ -16,6 +16,7 @@ export const registerSchema = z.object({
     .regex(/[A-Za-z]/, "Use at least one letter.")
     .regex(/[0-9]/, "Use at least one number."),
   phone,
+  role: z.enum(["student", "owner"]).optional().default("owner"),
 });
 
 export const loginSchema = z.object({

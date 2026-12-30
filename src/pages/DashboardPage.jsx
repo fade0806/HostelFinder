@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import { vacancyFromInput } from "../vacancy.js";
+import PointMap from "../PointMap.jsx";
 
 const blank = {
   title: "",
@@ -37,8 +38,17 @@ export default function DashboardPage({ user, ready }) {
     return (
       <main className="page narrow">
         <h1>Owner dashboard</h1>
-        <p>Sign in to post a hostel.</p>
+        <p>Sign in with a hostel owner account to post a listing.</p>
         <Link to="/account">Owner sign in</Link>
+      </main>
+    );
+  }
+  if (user.role === "student") {
+    return (
+      <main className="page narrow">
+        <h1>Owner dashboard</h1>
+        <p>This account is a student. It can search and save hostels, not post them.</p>
+        <Link to="/">Back to search</Link>
       </main>
     );
   }
@@ -177,6 +187,12 @@ export default function DashboardPage({ user, ready }) {
           <Field label="Latitude" name="lat" value={form.lat} onChange={update} error={fields.lat} />
           <Field label="Longitude" name="lng" value={form.lng} onChange={update} error={fields.lng} />
         </div>
+        <p className="note">Or click the map. The pin must stay inside Rawalpindi or Islamabad.</p>
+        <PointMap
+          onPick={(lat, lng) => {
+            setForm((current) => ({ ...current, lat, lng }));
+          }}
+        />
         <Field label="Rent in PKR per month" name="rentAmount" value={form.rentAmount} onChange={update} error={fields.rentAmount} />
         <label>
           Description

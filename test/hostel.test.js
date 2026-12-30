@@ -9,6 +9,20 @@ process.env.BCRYPT_ROUNDS = "4";
 process.env.NODE_ENV = "test";
 delete process.env.DATABASE_URL;
 
+async function bind(base) {
+  const health = await fetch(`${base}/api/health`);
+  const token = health.headers.getSetCookie().find((item) => item.startsWith("hf_csrf=")).split(";")[0].slice("hf_csrf=".length);
+  return (path, options = {}) => {
+    const headers = { ...(options.headers || {}) };
+    const method = String(options.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      headers["X-CSRF-Token"] = token;
+      headers.Cookie = headers.Cookie ? `${headers.Cookie}; hf_csrf=${token}` : `hf_csrf=${token}`;
+    }
+    return fetch(`${base}${path}`, { ...options, headers });
+  };
+}
+
 async function listen(app) {
   const server = await new Promise((resolve) => {
     const handle = app.listen(0, "127.0.0.1", () => resolve(handle));
@@ -62,9 +76,10 @@ test("radius search hides unpaid and far listings", async () => {
 test("owners cannot edit another account or publish without payment", async () => {
   const app = await createApp({ dataDir: null });
   const { server, base } = await listen(app);
+  const call = await bind(base);
   try {
     const register = async (email) => {
-      const response = await fetch(`${base}/api/auth/register`, {
+      const response = await call("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -75,16 +90,16 @@ test("owners cannot edit another account or publish without payment", async () =
         }),
       });
       assert.equal(response.status, 201);
-      const cookie = response.headers.getSetCookie()[0].split(";")[0];
+      const cookie = response.headers.getSetCookie().find((item) => item.startsWith("hf_session=")).split(";")[0];
       return cookie;
     };
 
     const owner = await register("owner@example.com");
     const other = await register("other@example.com");
-    const nust = await fetch(`${base}/api/universities`).then((response) => response.json());
+    const nust = await call("/api/universities").then((response) => response.json());
     const campus = nust.universities.find((item) => item.id === "nust-h12");
 
-    const created = await fetch(`${base}/api/owner/listings`, {
+    const created = await call("/api/owner/listings", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: owner },
       body: JSON.stringify({
@@ -102,17 +117,17 @@ test("owners cannot edit another account or publish without payment", async () =
     assert.equal(created.status, 201);
     const { id } = await created.json();
 
-    const hidden = await fetch(`${base}/api/hostels/${id}`);
+    const hidden = await call(`/api/hostels/${id}`);
     assert.equal(hidden.status, 404);
 
-    const stolen = await fetch(`${base}/api/owner/listings/${id}`, {
+    const stolen = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: other },
       body: JSON.stringify({ title: "Stolen" }),
     });
     assert.equal(stolen.status, 403);
 
-    const badLogin = await fetch(`${base}/api/auth/login`, {
+    const badLogin = await call("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: "owner@example.com", password: "wrong-password" }),
@@ -122,14 +137,14 @@ test("owners cannot edit another account or publish without payment", async () =
     assert.equal(body.error, "Email or password is incorrect.");
 
     await app.locals.db.query(`update users set role = 'admin' where email = $1`, ["other@example.com"]);
-    const confirmed = await fetch(`${base}/api/admin/listings/${id}/payment`, {
+    const confirmed = await call(`/api/admin/listings/${id}/payment`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: other },
       body: JSON.stringify({ action: "confirm" }),
     });
     assert.equal(confirmed.status, 200);
 
-    const visible = await fetch(`${base}/api/hostels/${id}`);
+    const visible = await call(`/api/hostels/${id}`);
     assert.equal(visible.status, 200);
     const detail = await visible.json();
     assert.equal(detail.hostel.title, "Owner Test Hostel");
@@ -156,12 +171,13 @@ test("a blank vacancy stays unknown and partial edits are saved", async () => {
 
   const app = await createApp({ dataDir: null });
   const { server, base } = await listen(app);
+  const call = await bind(base);
   try {
-    const health = await fetch(`${base}/api/health`);
+    const health = await call(`/api/health`);
     const csp = health.headers.get("content-security-policy") || "";
     assert.match(csp, /https:\/\/tile\.openstreetmap\.org/);
 
-    const owner = await fetch(`${base}/api/auth/register`, {
+    const owner = await call(`/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -171,11 +187,11 @@ test("a blank vacancy stays unknown and partial edits are saved", async () => {
         phone: "03001234567",
       }),
     });
-    const cookie = owner.headers.getSetCookie()[0].split(";")[0];
-    const campus = (await fetch(`${base}/api/universities`).then((response) => response.json())).universities.find(
+    const cookie = owner.headers.getSetCookie().find((item) => item.startsWith("hf_session=")).split(";")[0];
+    const campus = (await call(`/api/universities`).then((response) => response.json())).universities.find(
       (item) => item.id === "nust-h12",
     );
-    const created = await fetch(`${base}/api/owner/listings`, {
+    const created = await call(`/api/owner/listings`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
@@ -192,19 +208,19 @@ test("a blank vacancy stays unknown and partial edits are saved", async () => {
     });
     const { id } = await created.json();
 
-    const onlyLng = await fetch(`${base}/api/owner/listings/${id}`, {
+    const onlyLng = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ lng: campus.lng + 0.01 }),
     });
     assert.equal(onlyLng.status, 200);
-    const cleared = await fetch(`${base}/api/owner/listings/${id}`, {
+    const cleared = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ facilities: "" }),
     });
     assert.equal(cleared.status, 200);
-    const blankVacancy = await fetch(`${base}/api/owner/listings/${id}`, {
+    const blankVacancy = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ vacancies: null }),
@@ -220,9 +236,9 @@ test("a blank vacancy stays unknown and partial edits are saved", async () => {
       `update listings set payment_status = 'paid', paid_until = now() - interval '2 days' where id = $1`,
       [id],
     );
-    const expired = await fetch(`${base}/api/hostels/${id}`);
+    const expired = await call(`/api/hostels/${id}`);
     assert.equal(expired.status, 404);
-    const renewed = await fetch(`${base}/api/owner/listings/${id}`, {
+    const renewed = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ paymentReference: "RCPT-EXPIRED" }),
@@ -238,15 +254,15 @@ test("a blank vacancy stays unknown and partial edits are saved", async () => {
       [id],
     );
     const before = new Date((await app.locals.db.query(`select paid_until from listings where id = $1`, [id]))[0].paid_until);
-    const early = await fetch(`${base}/api/owner/listings/${id}`, {
+    const early = await call(`/api/owner/listings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ paymentReference: "RCPT-EARLY" }),
     });
     assert.equal(early.status, 200);
-    const stillPublic = await fetch(`${base}/api/hostels/${id}`);
+    const stillPublic = await call(`/api/hostels/${id}`);
     assert.equal(stillPublic.status, 200);
-    const confirmed = await fetch(`${base}/api/admin/listings/${id}/payment`, {
+    const confirmed = await call(`/api/admin/listings/${id}/payment`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ action: "confirm" }),

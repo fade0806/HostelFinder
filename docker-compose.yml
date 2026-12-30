@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: hostelfinder
+      POSTGRES_PASSWORD: hostelfinder
+      POSTGRES_DB: hostelfinder
+    ports:
+      - "5432:5432"
+    volumes:
+      - hostelfinder-postgis:/var/lib/postgresql/data
+
+volumes:
+  hostelfinder-postgis:

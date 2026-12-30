@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 
-export default function ListingPage() {
+export default function ListingPage({ user }) {
   const { id } = useParams();
   const [hostel, setHostel] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     api(`/api/hostels/${id}`)
@@ -40,6 +41,22 @@ export default function ListingPage() {
         <div><dt>Contact</dt><dd><a href={`tel:${hostel.contactPhone}`}>{hostel.contactPhone}</a></dd></div>
       </dl>
       <p>{hostel.description}</p>
+      {user?.role === "student" ? (
+        <button
+          type="button"
+          className="primary"
+          onClick={() =>
+            api("/api/student/shortlist", { method: "POST", body: { listingId: hostel.id } })
+              .then(() => setNotice("Saved to your list."))
+              .catch((reason) => setError(reason.message))
+          }
+        >
+          Save this hostel
+        </button>
+      ) : (
+        <p className="note">Sign in with a student account if you want to save this listing.</p>
+      )}
+      {notice ? <p className="note">{notice}</p> : null}
       <p className="note">
         This is an advertisement. HostelFinder has not inspected the building and does not guarantee the rent, the rooms, or the facilities.
         Confirm everything with the owner before you pay anyone.

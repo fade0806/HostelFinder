@@ -7,9 +7,10 @@ import rateLimit from "express-rate-limit";
 import multer from "multer";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
-import { migrate, openDatabase } from "./db.js";
+import { migrate, openDatabase, syncListingPoint } from "./db.js";
 import { seed } from "./seed.js";
 import { distanceKm } from "./geo.js";
+import { ensureCsrf, requireCsrf } from "./csrf.js";
 import {
   bcryptRounds,
   clearSessionCookie,
@@ -92,6 +93,11 @@ export async function createApp(options = {}) {
   const db = await openDatabase(options);
   await migrate(db);
   await seed(db);
+  if (db.kind === "postgres") {
+    await db.query(
+      `update listings set location = ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography where location is null`,
+    );
+  }
   fs.mkdirSync(uploadDir, { recursive: true });
 
   const app = express();
@@ -114,6 +120,8 @@ export async function createApp(options = {}) {
     }),
   );
   app.use(express.json({ limit: "100kb" }));
+  app.use(ensureCsrf);
+  app.use(requireCsrf);
 
   const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -157,6 +165,8 @@ export async function createApp(options = {}) {
       const universityId = String(request.query.universityId || "");
       const radius = parseRadius(request.query.radiusKm);
       const sort = request.query.sort === "rent" ? "rent" : "distance";
+      const page = Math.min(100, Math.max(1, Number.parseInt(String(request.query.page || "1"), 10) || 1));
+      const pageSize = 20;
       const campuses = await db.query(
         `select id, name, city, lat, lng from universities where id = $1 and active = true`,
         [universityId],
@@ -167,24 +177,40 @@ export async function createApp(options = {}) {
         throw error;
       }
       const campus = campuses[0];
-      const rows = await db.query(
-        `select id, title, address, lat, lng, rent_amount, rent_currency, rent_period, description,
-                facilities, vacancies, contact_phone, status, payment_status, paid_until,
-                (6371 * acos(least(1.0, greatest(-1.0,
+      const distanceSql = `(6371 * acos(least(1.0, greatest(-1.0,
                   cos(radians($1)) * cos(radians(lat)) * cos(radians(lng) - radians($2))
                   + sin(radians($1)) * sin(radians(lat))
-                )))) as distance_km
-         from listings
-         where status = 'published'
-           and payment_status = 'paid'
-           and paid_until > now()`,
-        [campus.lat, campus.lng],
-      );
+                ))))`;
+      const rows =
+        db.kind === "postgres"
+          ? await db.query(
+              `select id, title, address, lat, lng, rent_amount, rent_currency, rent_period, description,
+                      facilities, vacancies, contact_phone, status, payment_status, paid_until,
+                      ST_Distance(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography) / 1000 as distance_km
+               from listings
+               where status = 'published'
+                 and payment_status = 'paid'
+                 and paid_until > now()
+                 and location is not null
+                 and ST_DWithin(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, $3)`,
+              [campus.lat, campus.lng, radius * 1000],
+            )
+          : await db.query(
+              `select id, title, address, lat, lng, rent_amount, rent_currency, rent_period, description,
+                      facilities, vacancies, contact_phone, status, payment_status, paid_until,
+                      ${distanceSql} as distance_km
+               from listings
+               where status = 'published'
+                 and payment_status = 'paid'
+                 and paid_until > now()`,
+              [campus.lat, campus.lng],
+            );
       let results = rows.filter((row) => Number(row.distance_km) <= radius + 0.05);
       results.sort((a, b) =>
         sort === "rent" ? Number(a.rent_amount) - Number(b.rent_amount) : Number(a.distance_km) - Number(b.distance_km),
       );
-      results = results.slice(0, 50);
+      const total = results.length;
+      results = results.slice((page - 1) * pageSize, page * pageSize);
       const photos = await photosFor(db, results.map((row) => row.id));
       response.json({
         university: {
@@ -195,6 +221,9 @@ export async function createApp(options = {}) {
           lng: Number(campus.lng),
         },
         radiusKm: radius,
+        page,
+        pageSize,
+        total,
         hostels: results.map((row) => publicListing(row, photos.get(row.id) || [])),
       });
     } catch (error) {
@@ -236,12 +265,12 @@ export async function createApp(options = {}) {
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(input.password, bcryptRounds());
       await db.query(
-        `insert into users (id, name, email, password_hash, phone, role) values ($1, $2, $3, $4, $5, 'owner')`,
-        [id, input.name, email, passwordHash, input.phone],
+        `insert into users (id, name, email, password_hash, phone, role) values ($1, $2, $3, $4, $5, $6)`,
+        [id, input.name, email, passwordHash, input.phone, input.role],
       );
       const session = await createSession(db, id);
-      response.setHeader("Set-Cookie", sessionCookie(session.token, session.expires));
-      response.status(201).json({ user: { id, name: input.name, email, phone: input.phone, role: "owner" } });
+      response.append("Set-Cookie", sessionCookie(session.token, session.expires));
+      response.status(201).json({ user: { id, name: input.name, email, phone: input.phone, role: input.role } });
     } catch (error) {
       next(error);
     }
@@ -264,7 +293,7 @@ export async function createApp(options = {}) {
         throw error;
       }
       const session = await createSession(db, user.id);
-      response.setHeader("Set-Cookie", sessionCookie(session.token, session.expires));
+      response.append("Set-Cookie", sessionCookie(session.token, session.expires));
       response.json({ user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role } });
     } catch (error) {
       next(error);
@@ -281,7 +310,7 @@ export async function createApp(options = {}) {
           await db.query(`delete from sessions where token_hash = $1`, [hashToken(token)]);
         }
       }
-      response.setHeader("Set-Cookie", clearSessionCookie());
+      response.append("Set-Cookie", clearSessionCookie());
       response.json({ ok: true });
     } catch (error) {
       next(error);
@@ -297,10 +326,14 @@ export async function createApp(options = {}) {
     }
   });
 
-  async function requireUser(request, response) {
+  async function requireRole(request, response, roles, message) {
     const user = await userFromRequest(db, request);
     if (!user) {
-      response.status(401).json({ error: "Sign in as a hostel owner." });
+      response.status(401).json({ error: message });
+      return null;
+    }
+    if (!roles.includes(user.role)) {
+      response.status(403).json({ error: "That account cannot do this." });
       return null;
     }
     return user;
@@ -308,7 +341,7 @@ export async function createApp(options = {}) {
 
   app.get("/api/owner/listings", async (request, response, next) => {
     try {
-      const user = await requireUser(request, response);
+      const user = await requireRole(request, response, ["owner", "admin"], "Sign in as a hostel owner.");
       if (!user) return;
       const rows = await db.query(
         `select id, title, address, lat, lng, rent_amount, rent_currency, rent_period, description,
@@ -330,7 +363,7 @@ export async function createApp(options = {}) {
 
   app.post("/api/owner/listings", async (request, response, next) => {
     try {
-      const user = await requireUser(request, response);
+      const user = await requireRole(request, response, ["owner", "admin"], "Sign in as a hostel owner.");
       if (!user) return;
       const input = parseBody(listingSchema, request.body);
       const id = randomUUID();
@@ -353,6 +386,7 @@ export async function createApp(options = {}) {
           input.contactPhone,
         ],
       );
+      await syncListingPoint(db, id);
       response.status(201).json({ id });
     } catch (error) {
       next(error);
@@ -361,7 +395,7 @@ export async function createApp(options = {}) {
 
   app.patch("/api/owner/listings/:id", async (request, response, next) => {
     try {
-      const user = await requireUser(request, response);
+      const user = await requireRole(request, response, ["owner", "admin"], "Sign in as a hostel owner.");
       if (!user) return;
       const owned = await db.query(`select id from listings where id = $1 and owner_id = $2`, [request.params.id, user.id]);
       if (!owned[0]) {
@@ -420,6 +454,7 @@ export async function createApp(options = {}) {
             user.id,
           ],
         );
+        await syncListingPoint(db, request.params.id);
       }
       if (Object.prototype.hasOwnProperty.call(body, "paymentReference")) {
         const reference = String(body.paymentReference).trim().slice(0, 80);
@@ -464,7 +499,7 @@ export async function createApp(options = {}) {
 
   app.post("/api/owner/listings/:id/photos", upload.array("photos", 6), async (request, response, next) => {
     try {
-      const user = await requireUser(request, response);
+      const user = await requireRole(request, response, ["owner", "admin"], "Sign in as a hostel owner.");
       if (!user) return;
       const owned = await db.query(`select id from listings where id = $1 and owner_id = $2`, [request.params.id, user.id]);
       if (!owned[0]) {
@@ -504,7 +539,7 @@ export async function createApp(options = {}) {
 
   app.post("/api/admin/listings/:id/payment", async (request, response, next) => {
     try {
-      const user = await requireUser(request, response);
+      const user = await requireRole(request, response, ["owner", "admin"], "Sign in as a hostel owner.");
       if (!user) return;
       if (user.role !== "admin") {
         const error = new Error("Only an administrator can confirm payment.");
@@ -555,6 +590,140 @@ export async function createApp(options = {}) {
         error.status = 400;
         throw error;
       }
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/admin/listings", async (request, response, next) => {
+    try {
+      const user = await requireRole(request, response, ["admin"], "Sign in as an administrator.");
+      if (!user) return;
+      const rows = await db.query(
+        `select l.id, l.title, l.address, l.payment_status, l.payment_reference, l.paid_until, l.status, u.email as owner_email
+         from listings l
+         left join users u on u.id = l.owner_id
+         where l.payment_status <> 'paid'
+            or (l.payment_reference is not null and l.payment_reference <> '')
+         order by l.updated_at desc
+         limit 100`,
+      );
+      response.json({
+        listings: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          address: row.address,
+          paymentStatus: row.payment_status,
+          paymentReference: row.payment_reference,
+          paidUntil: row.paid_until ? new Date(row.paid_until).toISOString() : null,
+          status: row.status,
+          ownerEmail: row.owner_email,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/admin/universities", async (request, response, next) => {
+    try {
+      const user = await requireRole(request, response, ["admin"], "Sign in as an administrator.");
+      if (!user) return;
+      const rows = await db.query(`select id, name, city, active from universities order by city, name`);
+      response.json({
+        universities: rows.map((row) => ({ id: row.id, name: row.name, city: row.city, active: row.active })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/api/admin/universities/:id", async (request, response, next) => {
+    try {
+      const user = await requireRole(request, response, ["admin"], "Sign in as an administrator.");
+      if (!user) return;
+      if (typeof request.body?.active !== "boolean") {
+        const error = new Error("Say whether the university is active.");
+        error.status = 400;
+        throw error;
+      }
+      const rows = await db.query(
+        `update universities set active = $1 where id = $2 returning id`,
+        [request.body.active, request.params.id],
+      );
+      if (!rows[0]) {
+        const error = new Error("University not found.");
+        error.status = 404;
+        throw error;
+      }
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  async function requireStudent(request, response) {
+    return requireRole(request, response, ["student"], "Sign in as a student.");
+  }
+
+  app.get("/api/student/shortlist", async (request, response, next) => {
+    try {
+      const user = await requireStudent(request, response);
+      if (!user) return;
+      const rows = await db.query(
+        `select l.id, l.title, l.rent_amount, l.rent_currency, l.rent_period, l.address
+         from shortlist s
+         join listings l on l.id = s.listing_id
+         where s.user_id = $1
+           and l.status = 'published' and l.payment_status = 'paid' and l.paid_until > now()
+         order by s.created_at desc`,
+        [user.id],
+      );
+      response.json({
+        listings: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          rentAmount: Number(row.rent_amount),
+          rentCurrency: row.rent_currency,
+          rentPeriod: row.rent_period,
+          address: row.address,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/student/shortlist", async (request, response, next) => {
+    try {
+      const user = await requireStudent(request, response);
+      if (!user) return;
+      const listingId = String(request.body?.listingId || "");
+      const visible = await db.query(
+        `select id from listings where id = $1 and status = 'published' and payment_status = 'paid' and paid_until > now()`,
+        [listingId],
+      );
+      if (!visible[0]) {
+        const error = new Error("That listing is not available.");
+        error.status = 404;
+        throw error;
+      }
+      await db.query(
+        `insert into shortlist (user_id, listing_id) values ($1, $2) on conflict do nothing`,
+        [user.id, listingId],
+      );
+      response.status(201).json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/student/shortlist/:listingId", async (request, response, next) => {
+    try {
+      const user = await requireStudent(request, response);
+      if (!user) return;
+      await db.query(`delete from shortlist where user_id = $1 and listing_id = $2`, [user.id, request.params.listingId]);
       response.json({ ok: true });
     } catch (error) {
       next(error);

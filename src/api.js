@@ -1,4 +1,10 @@
+function readCsrf() {
+  const part = document.cookie.split("; ").find((item) => item.startsWith("hf_csrf="));
+  return part ? decodeURIComponent(part.slice("hf_csrf=".length)) : "";
+}
+
 export async function api(path, options = {}) {
+  const method = options.method || "GET";
   const headers = { ...(options.headers || {}) };
   let body;
   if (options.body instanceof FormData) {
@@ -7,7 +13,11 @@ export async function api(path, options = {}) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(options.body);
   }
-  const response = await fetch(path, { method: options.method || "GET", headers, body, credentials: "same-origin" });
+  if (method !== "GET" && method !== "HEAD") {
+    if (!readCsrf()) await fetch("/api/health", { credentials: "same-origin" });
+    headers["X-CSRF-Token"] = readCsrf();
+  }
+  const response = await fetch(path, { method, headers, body, credentials: "same-origin" });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.error || "Request failed.");

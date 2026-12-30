@@ -149,7 +149,7 @@ export async function seed(db) {
     await db.query(
       `insert into universities (id, name, city, lat, lng, active)
        values ($1, $2, $3, $4, $5, true)
-       on conflict (id) do update set name = excluded.name, city = excluded.city, lat = excluded.lat, lng = excluded.lng, active = true`,
+       on conflict (id) do update set name = excluded.name, city = excluded.city, lat = excluded.lat, lng = excluded.lng`,
       [campus.id, campus.name, campus.city, campus.lat, campus.lng],
     );
   }

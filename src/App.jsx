@@ -5,6 +5,8 @@ import SearchPage from "./pages/SearchPage.jsx";
 import ListingPage from "./pages/ListingPage.jsx";
 import AccountPage from "./pages/AccountPage.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
+import AdminPage from "./pages/AdminPage.jsx";
+import ShortlistPage from "./pages/ShortlistPage.jsx";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -24,24 +26,31 @@ export default function App() {
 
   return (
     <>
+      <a className="skip" href="#content">Skip to content</a>
       <header className="top">
         <Link className="brand" to="/">HostelFinder</Link>
         <nav>
           <Link to="/">Search</Link>
-          <Link to="/dashboard">Owner</Link>
+          {user?.role === "student" ? <Link to="/shortlist">Saved</Link> : null}
+          {user?.role === "owner" || user?.role === "admin" ? <Link to="/dashboard">Owner</Link> : null}
+          {user?.role === "admin" ? <Link to="/admin">Admin</Link> : null}
           {ready && user ? (
             <button type="button" onClick={logout}>Sign out</button>
           ) : (
-            <Link to="/account">Owner sign in</Link>
+            <Link to="/account">Sign in</Link>
           )}
         </nav>
       </header>
-      <Routes>
-        <Route path="/" element={<SearchPage />} />
-        <Route path="/hostels/:id" element={<ListingPage />} />
-        <Route path="/account" element={<AccountPage onUser={setUser} />} />
-        <Route path="/dashboard" element={<DashboardPage user={user} ready={ready} />} />
-      </Routes>
+      <div id="content">
+        <Routes>
+          <Route path="/" element={<SearchPage />} />
+          <Route path="/hostels/:id" element={<ListingPage user={user} />} />
+          <Route path="/account" element={<AccountPage onUser={setUser} />} />
+          <Route path="/dashboard" element={<DashboardPage user={user} ready={ready} />} />
+          <Route path="/admin" element={<AdminPage user={user} ready={ready} />} />
+          <Route path="/shortlist" element={<ShortlistPage user={user} ready={ready} />} />
+        </Routes>
+      </div>
     </>
   );
 }
