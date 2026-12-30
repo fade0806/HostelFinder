@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createApp } from "../server/app.js";
 import { distanceKm } from "../server/geo.js";
+import { vacancyFromInput } from "../src/vacancy.js";
 
 process.env.BCRYPT_ROUNDS = "4";
 process.env.NODE_ENV = "test";
@@ -134,6 +136,125 @@ test("owners cannot edit another account or publish without payment", async () =
     assert.equal(detail.hostel.rentCurrency, "PKR");
     assert.equal(detail.hostel.rentPeriod, "month");
     assert.ok(distanceKm(campus.lat, campus.lng, detail.hostel.lat, detail.hostel.lng) < 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await app.close();
+  }
+});
+
+test("local start script does not require a Unix shell or a production secret", () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.scripts.start, "node server/index.js");
+  assert.equal(pkg.scripts.start.includes("NODE_ENV"), false);
+});
+
+test("a blank vacancy stays unknown and partial edits are saved", async () => {
+  assert.equal(vacancyFromInput(""), null);
+  assert.equal(vacancyFromInput("  "), null);
+  assert.equal(vacancyFromInput("0"), 0);
+  assert.equal(typeof vacancyFromInput("nope"), "object");
+
+  const app = await createApp({ dataDir: null });
+  const { server, base } = await listen(app);
+  try {
+    const health = await fetch(`${base}/api/health`);
+    const csp = health.headers.get("content-security-policy") || "";
+    assert.match(csp, /https:\/\/tile\.openstreetmap\.org/);
+
+    const owner = await fetch(`${base}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Patch Owner",
+        email: "patch@example.com",
+        password: "hostelpass1",
+        phone: "03001234567",
+      }),
+    });
+    const cookie = owner.headers.getSetCookie()[0].split(";")[0];
+    const campus = (await fetch(`${base}/api/universities`).then((response) => response.json())).universities.find(
+      (item) => item.id === "nust-h12",
+    );
+    const created = await fetch(`${base}/api/owner/listings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        title: "Patch Test Hostel",
+        address: "H-13, Islamabad",
+        lat: campus.lat,
+        lng: campus.lng,
+        rentAmount: 14000,
+        description: "A listing used to test partial updates and renewal.",
+        facilities: "Wi-Fi, Mess",
+        vacancies: null,
+        contactPhone: "03007654321",
+      }),
+    });
+    const { id } = await created.json();
+
+    const onlyLng = await fetch(`${base}/api/owner/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ lng: campus.lng + 0.01 }),
+    });
+    assert.equal(onlyLng.status, 200);
+    const cleared = await fetch(`${base}/api/owner/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ facilities: "" }),
+    });
+    assert.equal(cleared.status, 200);
+    const blankVacancy = await fetch(`${base}/api/owner/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ vacancies: null }),
+    });
+    assert.equal(blankVacancy.status, 200);
+
+    const row = (await app.locals.db.query(`select lng, facilities, vacancies from listings where id = $1`, [id]))[0];
+    assert.ok(Math.abs(Number(row.lng) - (campus.lng + 0.01)) < 0.000001);
+    assert.equal(row.facilities, "");
+    assert.equal(row.vacancies, null);
+
+    await app.locals.db.query(
+      `update listings set payment_status = 'paid', paid_until = now() - interval '2 days' where id = $1`,
+      [id],
+    );
+    const expired = await fetch(`${base}/api/hostels/${id}`);
+    assert.equal(expired.status, 404);
+    const renewed = await fetch(`${base}/api/owner/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ paymentReference: "RCPT-EXPIRED" }),
+    });
+    assert.equal(renewed.status, 200);
+    const pending = (await app.locals.db.query(`select payment_status, payment_reference from listings where id = $1`, [id]))[0];
+    assert.equal(pending.payment_status, "pending");
+    assert.equal(pending.payment_reference, "RCPT-EXPIRED");
+
+    await app.locals.db.query(`update users set role = 'admin' where email = $1`, ["patch@example.com"]);
+    await app.locals.db.query(
+      `update listings set payment_status = 'paid', paid_until = now() + interval '10 days', payment_reference = null where id = $1`,
+      [id],
+    );
+    const before = new Date((await app.locals.db.query(`select paid_until from listings where id = $1`, [id]))[0].paid_until);
+    const early = await fetch(`${base}/api/owner/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ paymentReference: "RCPT-EARLY" }),
+    });
+    assert.equal(early.status, 200);
+    const stillPublic = await fetch(`${base}/api/hostels/${id}`);
+    assert.equal(stillPublic.status, 200);
+    const confirmed = await fetch(`${base}/api/admin/listings/${id}/payment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ action: "confirm" }),
+    });
+    assert.equal(confirmed.status, 200);
+    const after = new Date((await app.locals.db.query(`select paid_until from listings where id = $1`, [id]))[0].paid_until);
+    const addedDays = (after.getTime() - before.getTime()) / (24 * 60 * 60 * 1000);
+    assert.ok(addedDays > 29 && addedDays < 31);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await app.close();

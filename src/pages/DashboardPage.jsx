@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
+import { vacancyFromInput } from "../vacancy.js";
 
 const blank = {
   title: "",
@@ -75,27 +76,19 @@ export default function DashboardPage({ user, ready }) {
     }
   }
 
-  async function setStatus(id, status) {
-    await api(`/api/owner/listings/${id}`, { method: "PATCH", body: { status } });
-    await load();
+  async function runAction(work, success) {
+    setError("");
+    try {
+      await work();
+      if (success) setNotice(success);
+      await load();
+    } catch (reason) {
+      setError(reason.message);
+    }
   }
 
-  async function saveVacancy(id, value) {
-    await api(`/api/owner/listings/${id}`, { method: "PATCH", body: { vacancies: Number(value) } });
-    await load();
-  }
-
-  async function saveReference(id, paymentReference) {
-    await api(`/api/owner/listings/${id}`, { method: "PATCH", body: { paymentReference } });
-    setNotice("Reference saved. Payment is still pending until an administrator confirms it.");
-    await load();
-  }
-
-  async function uploadPhotos(id, fileList) {
-    const body = new FormData();
-    for (const file of fileList) body.append("photos", file);
-    await api(`/api/owner/listings/${id}/photos`, { method: "POST", body });
-    await load();
+  function feeIsCurrent(listing) {
+    return listing.paymentStatus === "paid" && listing.paidUntil && new Date(listing.paidUntil).getTime() > Date.now();
   }
 
   return (
@@ -111,10 +104,10 @@ export default function DashboardPage({ user, ready }) {
           <article key={listing.id} className="card static">
             <div>
               <h3>{listing.title}</h3>
-              <p>{listing.paymentStatus} · {listing.status}</p>
+              <p>{feeIsCurrent(listing) ? "Fee current" : listing.paymentStatus === "paid" ? "Fee expired" : listing.paymentStatus} · {listing.status}</p>
               <p>{listing.rentAmount.toLocaleString("en-PK")} PKR / month · {listing.address}</p>
               <div className="row">
-                <button type="button" onClick={() => setStatus(listing.id, listing.status === "published" ? "unpublished" : "published")}>
+                <button type="button" onClick={() => runAction(() => api(`/api/owner/listings/${listing.id}`, { method: "PATCH", body: { status: listing.status === "published" ? "unpublished" : "published" } }))}>
                   {listing.status === "published" ? "Unpublish" : "Publish"}
                 </button>
                 <label>
@@ -122,32 +115,53 @@ export default function DashboardPage({ user, ready }) {
                   <input
                     type="number"
                     min="0"
-                    defaultValue={listing.vacancies ?? 0}
-                    onBlur={(event) => saveVacancy(listing.id, event.target.value)}
+                    placeholder="Unknown"
+                    defaultValue={listing.vacancies ?? ""}
+                    onBlur={(event) => {
+                      const parsed = vacancyFromInput(event.target.value);
+                      if (parsed && typeof parsed === "object") {
+                        setError(parsed.error);
+                        return;
+                      }
+                      runAction(() => api(`/api/owner/listings/${listing.id}`, { method: "PATCH", body: { vacancies: parsed } }));
+                    }}
                   />
                 </label>
               </div>
-              {listing.paymentStatus !== "paid" ? (
-                <form
-                  className="row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    saveReference(listing.id, new FormData(event.currentTarget).get("paymentReference"));
-                  }}
-                >
-                  <input name="paymentReference" placeholder="Receipt reference" required minLength={4} />
-                  <button type="submit">Submit reference</button>
-                </form>
+              {feeIsCurrent(listing) ? (
+                <p>Paid until {new Date(listing.paidUntil).toLocaleDateString()}. Days already paid are kept if you renew early.</p>
               ) : (
-                <p>Paid until {listing.paidUntil ? new Date(listing.paidUntil).toLocaleDateString() : "the recorded date"}.</p>
+                <p>{listing.paymentStatus === "paid" ? "Expired. It is hidden until a new receipt is confirmed." : `${listing.paymentStatus} · not in public search`}</p>
               )}
+              <form
+                className="row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const paymentReference = new FormData(event.currentTarget).get("paymentReference");
+                  runAction(
+                    () => api(`/api/owner/listings/${listing.id}`, { method: "PATCH", body: { paymentReference } }),
+                    feeIsCurrent(listing)
+                      ? "Renewal reference saved. The current paid days stay until an administrator confirms the new receipt."
+                      : "Reference saved. It stays hidden until an administrator confirms it.",
+                  );
+                }}
+              >
+                <input name="paymentReference" placeholder="Receipt reference" required minLength={4} />
+                <button type="submit">{feeIsCurrent(listing) ? "Renew" : "Submit reference"}</button>
+              </form>
               <label className="file">
                 Add photos
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   multiple
-                  onChange={(event) => uploadPhotos(listing.id, event.target.files)}
+                  onChange={(event) => {
+                    const files = event.target.files;
+                    if (!files || files.length === 0) return;
+                    const body = new FormData();
+                    for (const file of files) body.append("photos", file);
+                    runAction(() => api(`/api/owner/listings/${listing.id}/photos`, { method: "POST", body }));
+                  }}
                 />
               </label>
             </div>

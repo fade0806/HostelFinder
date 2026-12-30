@@ -35,6 +35,20 @@ export const listingSchema = z.object({
   contactPhone: phone,
 });
 
+export const listingPatchSchema = z
+  .object({
+    title: z.string().trim().min(3).max(120).optional(),
+    address: z.string().trim().min(5).max(200).optional(),
+    lat: z.number().finite().optional(),
+    lng: z.number().finite().optional(),
+    rentAmount: z.number().int().positive().max(500000).optional(),
+    description: z.string().trim().min(10).max(2000).optional(),
+    facilities: z.string().trim().max(500).optional(),
+    vacancies: z.number().int().min(0).max(500).nullable().optional(),
+    contactPhone: phone.optional(),
+  })
+  .strict();
+
 export function parseBody(schema, body) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -48,7 +62,7 @@ export function parseBody(schema, body) {
     error.fields = fields;
     throw error;
   }
-  if (parsed.data.lat !== undefined && !insideServiceArea(parsed.data.lat, parsed.data.lng)) {
+  if (parsed.data.lat !== undefined && parsed.data.lng !== undefined && !insideServiceArea(parsed.data.lat, parsed.data.lng)) {
     const error = new Error("The location must be inside Rawalpindi or Islamabad.");
     error.status = 400;
     error.fields = { lat: "Pick a point inside Rawalpindi or Islamabad." };

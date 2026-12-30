@@ -8,7 +8,7 @@ The distance is a straight line from the campus reference point. It is not a wal
 
 ## Run on your laptop
 
-Node.js 20 or newer is required.
+Node.js 20 or newer is required. These commands work in Windows Command Prompt, PowerShell, and macOS or Linux. You do not need a `.env` file for this.
 
 ```bash
 npm install
@@ -19,7 +19,23 @@ npm start
 
 Open http://localhost:8080
 
-`npm start` keeps the data in `data/pglite`, which is a local PostgreSQL-compatible database. It is created on first start. Sample campuses and sample listings are loaded automatically.
+`npm start` keeps the data in `data/pglite`, which is a local PostgreSQL-compatible database. It is created on first start. Sample campuses and sample listings are loaded automatically. The samples are demonstration data. The university coordinates are not a surveyed source. Check each campus pin before you rely on it.
+
+`npm start` does not turn on production mode. A production server must set `NODE_ENV` and `SESSION_SECRET` itself. On Windows Command Prompt that looks like this:
+
+```bat
+set NODE_ENV=production
+set SESSION_SECRET=a-long-random-string
+npm start
+```
+
+In PowerShell:
+
+```powershell
+$env:NODE_ENV = "production"
+$env:SESSION_SECRET = "a-long-random-string"
+npm start
+```
 
 For development with live reload:
 
@@ -53,7 +69,9 @@ curl -b cookies.txt -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/admin/listings/LISTING_ID/payment
 ```
 
-Use `"action":"reject"` to refuse a payment. Confirmation lasts 30 days. After that the listing leaves public search by itself.
+Use `"action":"reject"` to refuse a payment. Rejecting a renewal that is still inside its paid period does not cancel the days already paid.
+
+Confirmation lasts 30 days from the moment it is confirmed, unless the listing is still inside a paid period. An early renewal adds 30 days to the date already paid. It does not throw away the days that are left. After the paid date passes, the listing leaves public search by itself. The owner can submit a new receipt to renew it.
 
 ## Production database
 

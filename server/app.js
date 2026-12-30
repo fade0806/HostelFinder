@@ -19,7 +19,7 @@ import {
   sessionCookie,
   userFromRequest,
 } from "./auth.js";
-import { listingSchema, loginSchema, parseBody, parseRadius, registerSchema } from "./validate.js";
+import { listingPatchSchema, listingSchema, loginSchema, parseBody, parseRadius, registerSchema } from "./validate.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const uploadDir = path.join(root, "data", "uploads");
@@ -102,7 +102,7 @@ export async function createApp(options = {}) {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          imgSrc: ["'self'", "data:", "https://*.tile.openstreetmap.org"],
+          imgSrc: ["'self'", "data:", "https://tile.openstreetmap.org", "https://*.tile.openstreetmap.org"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           scriptSrc: ["'self'"],
           connectSrc: ["'self'"],
@@ -376,18 +376,30 @@ export async function createApp(options = {}) {
           [body.status, request.params.id, user.id],
         );
       }
-      if (body.vacancies !== undefined || body.title || body.rentAmount || body.description || body.facilities || body.contactPhone || body.address || body.lat) {
-        const current = await db.query(`select * from listings where id = $1 and owner_id = $2`, [request.params.id, user.id]);
+      const fieldNames = ["title", "address", "lat", "lng", "rentAmount", "description", "facilities", "vacancies", "contactPhone"];
+      const patchBody = {};
+      for (const name of fieldNames) {
+        if (Object.prototype.hasOwnProperty.call(body, name)) patchBody[name] = body[name];
+      }
+      if (Object.keys(patchBody).length > 0) {
+        const patch = parseBody(listingPatchSchema, patchBody);
+        const currentRows = await db.query(`select * from listings where id = $1 and owner_id = $2`, [request.params.id, user.id]);
+        const current = currentRows[0];
         const merged = {
-          title: body.title ?? current[0].title,
-          address: body.address ?? current[0].address,
-          lat: body.lat === undefined ? Number(current[0].lat) : Number(body.lat),
-          lng: body.lng === undefined ? Number(current[0].lng) : Number(body.lng),
-          rentAmount: body.rentAmount === undefined ? Number(current[0].rent_amount) : Number(body.rentAmount),
-          description: body.description ?? current[0].description,
-          facilities: body.facilities ?? current[0].facilities,
-          vacancies: body.vacancies === undefined ? (current[0].vacancies === null ? null : Number(current[0].vacancies)) : body.vacancies,
-          contactPhone: body.contactPhone ?? current[0].contact_phone,
+          title: patch.title ?? current.title,
+          address: patch.address ?? current.address,
+          lat: patch.lat === undefined ? Number(current.lat) : Number(patch.lat),
+          lng: patch.lng === undefined ? Number(current.lng) : Number(patch.lng),
+          rentAmount: patch.rentAmount === undefined ? Number(current.rent_amount) : Number(patch.rentAmount),
+          description: patch.description ?? current.description,
+          facilities: patch.facilities === undefined ? current.facilities || "" : patch.facilities,
+          vacancies:
+            patch.vacancies === undefined
+              ? current.vacancies === null
+                ? null
+                : Number(current.vacancies)
+              : patch.vacancies,
+          contactPhone: patch.contactPhone ?? current.contact_phone,
         };
         const input = parseBody(listingSchema, merged);
         await db.query(
@@ -409,22 +421,40 @@ export async function createApp(options = {}) {
           ],
         );
       }
-      if (body.paymentReference) {
+      if (Object.prototype.hasOwnProperty.call(body, "paymentReference")) {
         const reference = String(body.paymentReference).trim().slice(0, 80);
         if (reference.length < 4) {
           const error = new Error("Enter the payment reference from your receipt.");
           error.status = 400;
           throw error;
         }
-        await db.query(
-          `update listings set payment_reference = $1, updated_at = now() where id = $2 and owner_id = $3 and payment_status <> 'paid'`,
-          [reference, request.params.id, user.id],
+        const currentRows = await db.query(
+          `select payment_status, paid_until from listings where id = $1 and owner_id = $2`,
+          [request.params.id, user.id],
         );
-        await db.query(
-          `insert into payment_events (id, listing_id, actor_id, from_status, to_status, note)
-           values ($1, $2, $3, 'pending', 'pending', $4)`,
-          [randomUUID(), request.params.id, user.id, `Owner submitted reference ${reference}`],
-        );
+        const current = currentRows[0];
+        const active = current.payment_status === "paid" && current.paid_until && new Date(current.paid_until).getTime() > Date.now();
+        if (active) {
+          await db.query(
+            `update listings set payment_reference = $1, updated_at = now() where id = $2 and owner_id = $3`,
+            [reference, request.params.id, user.id],
+          );
+          await db.query(
+            `insert into payment_events (id, listing_id, actor_id, from_status, to_status, note)
+             values ($1, $2, $3, 'paid', 'paid', $4)`,
+            [randomUUID(), request.params.id, user.id, `Renewal requested ${reference}. Remaining days kept until confirmation.`],
+          );
+        } else {
+          await db.query(
+            `update listings set payment_reference = $1, payment_status = 'pending', updated_at = now() where id = $2 and owner_id = $3`,
+            [reference, request.params.id, user.id],
+          );
+          await db.query(
+            `insert into payment_events (id, listing_id, actor_id, from_status, to_status, note)
+             values ($1, $2, $3, $4, 'pending', $5)`,
+            [randomUUID(), request.params.id, user.id, current.payment_status, `Owner submitted reference ${reference}`],
+          );
+        }
       }
       response.json({ ok: true });
     } catch (error) {
@@ -482,15 +512,23 @@ export async function createApp(options = {}) {
         throw error;
       }
       const action = request.body?.action;
-      const rows = await db.query(`select payment_status from listings where id = $1`, [request.params.id]);
+      const rows = await db.query(`select payment_status, paid_until from listings where id = $1`, [request.params.id]);
       if (!rows[0]) {
         const error = new Error("Listing not found.");
         error.status = 404;
         throw error;
       }
+      const active = rows[0].payment_status === "paid" && rows[0].paid_until && new Date(rows[0].paid_until).getTime() > Date.now();
       if (action === "confirm") {
         await db.query(
-          `update listings set payment_status = 'paid', paid_until = now() + interval '30 days', updated_at = now() where id = $1`,
+          `update listings
+             set payment_status = 'paid',
+                 paid_until = case
+                   when payment_status = 'paid' and paid_until > now() then paid_until + interval '30 days'
+                   else now() + interval '30 days'
+                 end,
+                 updated_at = now()
+           where id = $1`,
           [request.params.id],
         );
         await db.query(
@@ -499,14 +537,18 @@ export async function createApp(options = {}) {
           [randomUUID(), request.params.id, user.id, rows[0].payment_status],
         );
       } else if (action === "reject") {
-        await db.query(
-          `update listings set payment_status = 'failed', paid_until = null, updated_at = now() where id = $1`,
-          [request.params.id],
-        );
+        if (active) {
+          await db.query(`update listings set payment_reference = null, updated_at = now() where id = $1`, [request.params.id]);
+        } else {
+          await db.query(
+            `update listings set payment_status = 'failed', paid_until = null, updated_at = now() where id = $1`,
+            [request.params.id],
+          );
+        }
         await db.query(
           `insert into payment_events (id, listing_id, actor_id, from_status, to_status, note)
-           values ($1, $2, $3, $4, 'failed', 'Administrator rejected the payment')`,
-          [randomUUID(), request.params.id, user.id, rows[0].payment_status],
+           values ($1, $2, $3, $4, $5, 'Administrator rejected the payment')`,
+          [randomUUID(), request.params.id, user.id, rows[0].payment_status, active ? "paid" : "failed"],
         );
       } else {
         const error = new Error("Use confirm or reject.");
@@ -533,7 +575,8 @@ export async function createApp(options = {}) {
     response.sendFile(file);
   });
 
-  if (process.env.NODE_ENV === "production") {
+  const distIndex = path.join(root, "dist", "index.html");
+  if (process.env.NODE_ENV !== "test" && fs.existsSync(distIndex)) {
     const dist = path.join(root, "dist");
     app.use(express.static(dist));
     app.get("*", (request, response, next) => {
