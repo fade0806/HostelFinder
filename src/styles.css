@@ -17,7 +17,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 h1, h2, h3 { font-weight: 650; letter-spacing: -0.03em; }
-h1 { font-size: clamp(2.6rem, 6vw, 4.6rem); line-height: 0.92; margin: 0.2rem 0 0.6rem; }
+h1 { font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.05; margin: 0.2rem 0 0.6rem; max-width: 18ch; }
 a { color: var(--copper); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { min-height: 44px; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 0.4rem 0.9rem; cursor: pointer; }
@@ -40,11 +40,14 @@ textarea { min-height: 8rem; }
 }
 .top a, .top button { color: #f4fbf7; text-decoration: none; background: transparent; border-color: transparent; }
 .brand { font-weight: 700; letter-spacing: -0.03em; }
-nav { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+nav { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+nav a, nav button { padding: 0.45rem 0.75rem; border-radius: 999px; }
+nav a:hover, nav button:hover { background: rgba(255, 255, 255, 0.12); }
 
 .page { width: min(1120px, calc(100% - 2rem)); margin: 1.5rem auto 4rem; }
 .narrow { width: min(720px, calc(100% - 2rem)); }
-.hero { max-width: 16ch; }
+.hero { max-width: 40rem; }
+.lede { max-width: 38rem; }
 .eyebrow { margin: 0; color: var(--muted); font-size: 0.92rem; }
 .lede, .note, .empty, .count { color: var(--muted); }
 .banner { background: var(--danger-bg); color: var(--danger); padding: 0.8rem 1rem; border-radius: 12px; }
@@ -58,9 +61,14 @@ nav { display: flex; gap: 0.3rem; flex-wrap: wrap; }
 .door { width: min(100%, 280px); text-align: left; border-radius: 18px; padding: 1rem; display: grid; gap: 0.3rem; }
 .door span { color: var(--muted); }
 .door.on span { color: #d7ebe4; }
-.split { display: grid; gap: 1rem; margin-top: 1rem; }
+.stage { display: grid; gap: 1.25rem; align-items: start; }
+@media (min-width: 900px) { .stage { grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr); } }
 @media (min-width: 900px) { .split { grid-template-columns: 1.1fr 0.9fr; align-items: start; } }
+input[type="radio"], input[type="checkbox"], input[type="file"] { width: auto; }
 .list { display: grid; gap: 0.8rem; }
+@media (min-width: 700px) { .cities { grid-template-columns: 1fr 1fr; } }
+.cities h2 { font-size: 1.05rem; margin: 0 0 0.4rem; }
+.results { margin-top: 1.5rem; }
 .card {
   display: grid;
   grid-template-columns: 140px 1fr;
