@@ -2,94 +2,29 @@
 
 Hostel search for students in Rawalpindi and Islamabad.
 
-A student picks a university and a radius of 1 km, 3 km, or 5 km. Matching paid listings appear in a list and on a map. Hostel owners register, post a listing, and submit a payment reference. A listing is public only after an administrator confirms the monthly fee.
+A student picks a university and a radius of 1 km, 3 km, or 5 km. A listing is public only after an administrator confirms the monthly fee of PKR 2,000. The owner cannot mark that fee paid. Distance is a straight line, not a walking route. The site does not inspect hostels.
 
-The distance is a straight line from the campus reference point. It is not a walking or driving route. The site does not inspect hostels.
+This is the 30 December version. The 12 December commit is still in git history.
 
-## Run on your laptop
+## Run on Windows
 
-Node.js 20 or newer is required.
+Node.js 20 or newer. No Docker. The database is created inside the project the first time you start it.
 
-```bash
+```bat
 npm install
-npm test
-npm run build
-npm start
+npm run dev
 ```
 
 Open http://localhost:8080
 
-`npm start` keeps the data in `data/pglite`, which is a local PostgreSQL-compatible database. It is created on first start. Sample campuses and sample listings are loaded automatically.
+## Demo accounts
 
-For development with live reload:
+Click these on the login page. The first click creates them. Password for all three is `Hostel123`.
 
-```bash
-npm run dev
-```
+- Student: ali@student.example
+- Owner: owner@hostel.example
+- Administrator: admin@hostelfinder.local
 
-Open http://localhost:5173
+Owner path: Add listing, Save draft, enter a receipt reference such as `RCPT-1001`. Log out, sign in as the administrator, and press Confirm fee. Then search NUST H-12 at 1 km.
 
-## Owner accounts
-
-Students do not need an account. Owners register from **Owner sign in**.
-
-A new listing stays hidden until payment is confirmed. The owner submits a receipt reference. That does not mark the listing as paid.
-
-To make an administrator, the person must register first, then run:
-
-```bash
-node server/make-admin.js owner@email.com
-```
-
-That administrator confirms or rejects a payment from the API:
-
-```bash
-curl -c cookies.txt -H 'Content-Type: application/json' \
-  -d '{"email":"owner@email.com","password":"their-password"}' \
-  http://127.0.0.1:8080/api/auth/login
-
-curl -b cookies.txt -H 'Content-Type: application/json' \
-  -d '{"action":"confirm"}' \
-  http://127.0.0.1:8080/api/admin/listings/LISTING_ID/payment
-```
-
-Use `"action":"reject"` to refuse a payment. Confirmation lasts 30 days. After that the listing leaves public search by itself.
-
-## Production database
-
-Set `DATABASE_URL` to Amazon RDS for PostgreSQL, or any PostgreSQL 14+ database. Do not commit the real URL. Copy `.env.example` to `.env`.
-
-```bash
-NODE_ENV=production
-PORT=8080
-DATABASE_URL=postgres://hostelfinder:PASSWORD@database-host:5432/hostelfinder
-SESSION_SECRET=a-long-random-string
-COOKIE_SECURE=true
-TRUST_PROXY=true
-MONTHLY_FEE_PKR=2000
-```
-
-`COOKIE_SECURE=true` only after HTTPS is on. Until then the browser will drop the sign-in cookie.
-
-On the server:
-
-```bash
-npm install
-npm run build
-npm start
-```
-
-Put Nginx in front and proxy to port 8080. An example is `deploy/nginx.conf.example`. A systemd unit is `deploy/hostelfinder.service`. Run the process as its own user, not root.
-
-Uploaded images are checked as JPEG, PNG, or WebP and saved under `data/uploads`. They are not executed.
-
-## What is included
-
-- 16 university campuses in Islamabad and Rawalpindi
-- Radius search at 1, 3, and 5 km
-- List and map, with the list still usable if the map tiles fail
-- Owner registration, sign-in, and sign-out
-- Listings, vacancies, photos, and unpublish
-- Payment states: pending, paid, failed
-- An unpaid or expired listing never appears in public search
-- An owner cannot edit another owner's listing
+Students can search without an account. Saving a hostel requires the student account.
